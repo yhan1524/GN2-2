@@ -10,6 +10,7 @@
 python -m budget_app -help            # 전체 명령 보기
 python -m budget_app <command> -help  # 명령별 사용법 보기
 ```
+![명령어](images/명령어.png)
 
 - 옵션은 모두 `-` 한 개로 씁니다. (예: `-limit`, `-from`, `-month`)
 - 정상 종료는 exit code `0`, 오류는 `1`, 옵션 오류는 `2`, 입력 취소(Ctrl+C)는 `130`입니다.
@@ -47,39 +48,63 @@ budget_app/
 
 ## 4. 주요 명령 예시
 
+![등록](images/등록.png)
 ```bash
 # 거래 추가 (대화형: 날짜 → 타입 → 카테고리 → 금액 → 메모 → 태그)
 python -m budget_app add
+```
 
+![목록 확인](images/목록.png)
+```bash
 # 목록 (최신순, 기본 10건)
 python -m budget_app list -limit 5
+```
 
+![검색](images/검색.png)
+```bash
 # 검색 (조건은 자유롭게 조합할 수 있습니다)
 python -m budget_app search -from 2026-12-01 -to 2026-12-31 -category food
 python -m budget_app search -type expense -q 점심 -tag 회식
+```
 
+![요약](images/월별요약.png)
+```bash
 # 월별 요약 + 예산 사용률
 python -m budget_app budget set -month 2026-12 -amount 1000000
 python -m budget_app budget show
 python -m budget_app summary -month 2026-12 -top 3
-
+```
+![카테고리](images/카테고리.png)
+```bash
 # 카테고리
 python -m budget_app category list
 python -m budget_app category add cafe
 python -m budget_app category remove food                 # 사용 중이면 삭제를 막습니다
 python -m budget_app category remove food -replace etc    # 사용 중인 거래를 etc로 옮기고 삭제합니다
-
+```
+![수정](images/수정.png)
+```bash
 # 수정 (옵션 방식으로 고정, 지정한 항목만 바뀝니다)
 python -m budget_app update -id 3 -amount 15000 -memo "점심 순두부"
+```
 
+![삭제](images/삭제.png)
+```bash
 # 삭제
 python -m budget_app delete -id 3
+```
+| python | csv |
+| --- | --- |
+| ![가져오기](images/가져오기.png) | ![가져온파일](images/csv내용.png) |
 
+```bash
 # CSV 가져오기 / 내보내기 (export는 -month 또는 -from/-to 중 하나가 꼭 필요합니다)
 python -m budget_app import -from sample.csv
 python -m budget_app export -out dec.csv -month 2026-12
 python -m budget_app export -out q4.csv -from 2026-10-01 -to 2026-12-31
-
+```
+![백업](images/백업.png)
+```bash
 # 백업 (data/backups/YYYYMMDD_HHMMSS/ 에 3개 파일을 복사합니다)
 python -m budget_app backup
 ```
