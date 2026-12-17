@@ -6,7 +6,7 @@ from typing import Callable, TypeVar
 
 from . import formatter
 from .decorators import handle_errors, timer
-from .models import check_amount, check_date, check_type
+from .models import AppError, check_amount, check_date, check_type
 from .service import BudgetService
 
 T = TypeVar("T")
@@ -95,12 +95,26 @@ def cmd_delete(svc: BudgetService, args: argparse.Namespace) -> None:
     print(f"[완료] id {args.id} 거래를 삭제했습니다.")
 
 
+MAX_SHOWN_ERRORS = 20  # 오류가 많을 때 화면에 보여줄 최대 개수
+
+
 @timer
 def cmd_import(svc: BudgetService, args: argparse.Namespace) -> None:
-    ok, errors = svc.import_csv(Path(args.src))
-    for error in errors:
-        print(f"  [건너뜀] {error}")
-    print(f"[완료] 가져오기 성공 {ok}건, 실패 {len(errors)}건")
+    result = svc.import_csv(Path(args.src), args.skip_errors)
+    for error in result.errors[:MAX_SHOWN_ERRORS]:
+        print(f"  [잘못된 행] {error}")
+    if len(result.errors) > MAX_SHOWN_ERRORS:
+        print(f"  ... 외 {len(result.errors) - MAX_SHOWN_ERRORS}건")
+
+    if result.aborted:
+        raise AppError(
+            f"잘못된 행이 {len(result.errors)}건 있어 전체 {result.total}행을 하나도 저장하지 않았습니다.",
+            "위 행을 고친 뒤 다시 실행하세요. 올바른 행만 먼저 넣으려면 -skip-errors 를 붙이세요.")
+
+    print(f"[완료] 전체 {result.total}행 중 {result.saved}건 저장, {len(result.errors)}건 건너뜀")
+    if result.rejected_file:
+        print(f"[안내] 건너뛴 행은 {result.rejected_file} 에 저장했습니다. "
+              "고친 뒤 이 파일만 다시 import 하세요. (원본을 다시 넣으면 중복됩니다)")
 
 
 @timer
@@ -191,6 +205,8 @@ def build_parser() -> Parser:
 
     p = new_command(sub, "import", "CSV 가져오기", cmd_import)
     p.add_argument("-from", dest="src", required=True, metavar="CSV", help="가져올 CSV 파일")
+    p.add_argument("-skip-errors", action="store_true",
+                   help="잘못된 행은 건너뛰고 올바른 행만 저장 (기본: 하나라도 잘못되면 전체 취소)")
 
     p = new_command(sub, "export", "CSV 내보내기", cmd_export)
     p.add_argument("-out", required=True, metavar="CSV", help="저장할 CSV 파일")

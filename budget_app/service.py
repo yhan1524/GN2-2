@@ -1,13 +1,14 @@
 """서비스 계층: 저장소를 조합해 실제 기능(규칙)을 구현한다. 출력(print)은 하지 않는다."""
 import csv
 import heapq
+import itertools
 import shutil
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Iterator
 
-from .models import (AppError, MonthSummary, Transaction, check_amount,
+from .models import (AppError, ImportResult, MonthSummary, Transaction, check_amount,
                      check_date, check_month, check_type, parse_tags)
 from .storage import BudgetStore, CategoryStore, TransactionRepository
 
@@ -44,20 +45,24 @@ class BudgetService:
         self.created_defaults = self.categories.ensure_defaults()
 
     # ---------- 거래 ----------
-    def check_category(self, name: str) -> str:
+    def check_category(self, name: str, known: set[str] | None = None) -> str:
+        """known 을 넘기면 파일을 다시 읽지 않고 그 목록으로 검사한다(import 용)."""
         name = name.strip()
-        if name not in self.categories.names():
+        if known is None:
+            known = set(self.categories.names())
+        if name not in known:
             raise ValueError(f"등록되지 않은 카테고리입니다: '{name}' (먼저 category add {name})")
         return name
 
     def make_transaction(self, tx_id: int, date: str, type: str, category: str,
-                         amount: str, memo: str = "", tags: str = "") -> Transaction:
+                         amount: str, memo: str = "", tags: str = "",
+                         known_categories: set[str] | None = None) -> Transaction:
         """모든 필드를 검증한 뒤 Transaction 을 만든다 (add/update/import 공통)."""
         return Transaction(
             id=tx_id,
             date=check_date(date),
             type=check_type(type),
-            category=self.check_category(category),
+            category=self.check_category(category, known_categories),
             amount=check_amount(amount),
             memo=(memo or "").strip(),
             tags=parse_tags(tags or ""),
@@ -177,28 +182,68 @@ class BudgetService:
             yield tx
 
     # ---------- CSV 가져오기/내보내기 ----------
-    def import_csv(self, path: Path) -> tuple[int, list[str]]:
-        """(성공 건수, 실패 메시지 목록) 을 돌려준다. 잘못된 행은 건너뛴다."""
+    def read_csv(self, path: Path) -> Iterator[tuple[int, dict[str, str]]]:
+        """CSV 를 한 행씩 (행 번호, {컬럼: 값}) 으로 돌려준다.
+        파일 자체가 잘못된 경우(없음, 헤더 누락, 인코딩, 형식)는 AppError → import 전체 중단."""
         if not path.exists():
             raise AppError(f"CSV 파일이 없습니다: {path}", "파일 경로를 확인하세요.")
-        next_id = self.transactions.next_id()
-        ok, errors = 0, []
-        with open(path, encoding="utf-8-sig", newline="") as f:  # -sig: 엑셀 BOM 대응
-            reader = csv.DictReader(f)
-            missing = REQUIRED_COLUMNS - set(reader.fieldnames or [])
-            if missing:
-                raise AppError(f"필수 컬럼이 없습니다: {', '.join(sorted(missing))}",
-                               f"헤더를 확인하세요: {','.join(CSV_COLUMNS)}")
-            for line_no, row in enumerate(reader, start=2):  # 1행은 헤더
+        try:
+            with open(path, encoding="utf-8-sig", newline="") as f:  # -sig: 엑셀 BOM 대응
+                reader = csv.DictReader(f)
+                missing = REQUIRED_COLUMNS - set(reader.fieldnames or [])
+                if missing:
+                    raise AppError(f"필수 컬럼이 없습니다: {', '.join(sorted(missing))}",
+                                   f"첫 줄(헤더)을 확인하세요: {','.join(CSV_COLUMNS)}")
+                for line_no, row in enumerate(reader, start=2):  # 1행은 헤더
+                    yield line_no, {c: row.get(c) or "" for c in CSV_COLUMNS}
+        except UnicodeDecodeError:
+            raise AppError("CSV 파일이 UTF-8 인코딩이 아닙니다.",
+                           "엑셀에서 '다른 이름으로 저장 → CSV UTF-8' 로 다시 저장하세요.") from None
+        except csv.Error as e:
+            raise AppError(f"CSV 형식이 깨졌습니다: {e}", "따옴표 짝 등 파일 내용을 확인하세요.") from None
+
+    def import_csv(self, path: Path, skip_errors: bool = False) -> ImportResult:
+        """[정책] 1단계에서 모든 행을 검증하고, 2단계에서 한 번에 저장한다.
+        - 기본: 잘못된 행이 하나라도 있으면 전부 취소한다 (아무것도 저장하지 않음)
+        - skip_errors=True: 올바른 행만 저장하고, 잘못된 행은 <이름>.rejected.csv 로 남긴다
+        - 저장은 원자적이라 중간에 실패(Ctrl+C 포함)해도 기존 데이터는 그대로다"""
+        known = set(self.categories.names())
+
+        # 1단계: 검증만 한다. 이 단계에서는 아무것도 저장하지 않는다.
+        total, errors, rejected = 0, [], []
+        for line_no, row in self.read_csv(path):
+            total += 1
+            try:
+                self.make_transaction(0, **row, known_categories=known)
+            except ValueError as e:
+                errors.append(f"{line_no}행: {e}")
+                rejected.append({**row, "error": str(e)})
+        if errors and not skip_errors:
+            return ImportResult(total, 0, errors, aborted=True)
+
+        # 2단계: 올바른 행만 한 번에 저장한다.
+        ids = itertools.count(self.transactions.next_id())   # 1, 2, 3 ... 순서대로 발급
+
+        def valid_transactions() -> Iterator[Transaction]:
+            for _, row in self.read_csv(path):
                 try:
-                    tx = self.make_transaction(next_id, **{c: row.get(c) or "" for c in CSV_COLUMNS})
-                except ValueError as e:
-                    errors.append(f"{line_no}행: {e}")
+                    tx = self.make_transaction(0, **row, known_categories=known)
+                except ValueError:
                     continue
-                self.transactions.append(tx)
-                next_id += 1
-                ok += 1
-        return ok, errors
+                tx.id = next(ids)
+                yield tx
+
+        self.transactions.append_many(valid_transactions())
+
+        # 3단계: 건너뛴 행은 고쳐서 다시 넣을 수 있도록 파일로 남긴다.
+        rejected_file = None
+        if rejected:
+            rejected_file = path.with_name(f"{path.stem}.rejected.csv")
+            with open(rejected_file, "w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=CSV_COLUMNS + ["error"])
+                writer.writeheader()
+                writer.writerows(rejected)
+        return ImportResult(total, total - len(errors), errors, rejected_file=rejected_file)
 
     def export_csv(self, out: Path, month: str | None = None,
                    start: str | None = None, end: str | None = None) -> int:

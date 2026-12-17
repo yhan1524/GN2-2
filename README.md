@@ -2,7 +2,44 @@
 
 표준 라이브러리만 사용하는 콘솔 가계부입니다. (Python 3.10 이상)
 
-## 1. 실행 방법
+## 1. 사용 라이브러리
+
+**모두 파이썬 표준 라이브러리**입니다. `pip install` 없이 Python 3.10 이상이면 바로 실행됩니다.
+
+| 분류 | 라이브러리 | 가져온 것 | 사용 파일 | 하는 일 |
+| --- | --- | --- | --- | --- |
+| **파일 저장** | `json` | `dumps`, `loads` | storage | dict와 JSONL 한 줄 사이 변환 |
+| | `csv` | `DictReader`, `writer`, `DictWriter` | service | import/export, rejected 파일 쓰기 |
+| | `os` | `replace` | storage | 임시 파일로 원본을 한 번에 교체 (원자적 저장) |
+| | `shutil` | `copyfile`, `copy2` | storage, service | import 전 원본 복사, backup |
+| | `pathlib` | `Path` | cli, models, service, storage | 경로 이어 붙이기 (`data / "transactions.jsonl"`), 폴더/파일 생성 |
+| **데이터 구조** | `dataclasses` | `dataclass`, `field`, `asdict` | models | `Transaction`, `MonthSummary`, `ImportResult` 정의 |
+| | `collections` | `Counter` | service | 카테고리별 지출 합계, TOP N (`most_common`) |
+| | `heapq` | `nlargest` | service | 최신 N건만 메모리에 두고 고르기 |
+| | `itertools` | `count` | service | import할 때 id를 1, 2, 3… 순서대로 발급 |
+| **날짜/시간** | `datetime` | `datetime`, `date` | models, service, cli | 날짜 형식 검증 (`strptime`), 오늘 날짜, 백업 폴더 이름 |
+| | `time` | `perf_counter` | decorators | `@timer` 처리 시간 측정 |
+| **CLI** | `argparse` | `ArgumentParser` 등 | cli | 명령과 옵션 해석, `-help` 출력 |
+| | `sys` | `exit`, `stderr` | `__main__`, decorators | 종료 코드 전달, 오류를 stderr로 출력 |
+| **출력** | `unicodedata` | `east_asian_width` | formatter | 한글을 2칸으로 세서 표 정렬 |
+| **코드 구조** | `functools` | `wraps` | decorators | 데코레이터로 감싸도 원래 함수 이름 유지 |
+| | `typing` | `Iterator`, `Iterable`, `Callable`, `TypeVar` | cli, decorators, service, storage | 타입 힌트 |
+
+**파일별 사용 라이브러리**
+
+| 파일 | 사용 라이브러리 |
+| --- | --- |
+| `__main__.py` | sys |
+| `models.py` | dataclasses, datetime, pathlib |
+| `storage.py` | json, os, shutil, pathlib, typing |
+| `service.py` | csv, heapq, itertools, shutil, collections, datetime, pathlib, typing |
+| `decorators.py` | sys, time, functools, typing |
+| `formatter.py` | unicodedata |
+| `cli.py` | argparse, datetime, pathlib, typing |
+
+표 출력도 `tabulate`, `rich` 같은 외부 라이브러리 없이 `unicodedata`와 문자열 정렬만으로 구현했습니다.
+
+## 2. 실행 방법
 
 이 README가 있는 폴더에서 실행합니다. 설치할 패키지는 없습니다.
 
@@ -16,11 +53,11 @@ python -m budget_app <command> -help  # 명령별 사용법 보기
 - 정상 종료는 exit code `0`, 오류는 `1`, 옵션 오류는 `2`, 입력 취소(Ctrl+C)는 `130`입니다.
 - 오류가 나면 스택트레이스 대신 `[오류] 원인`과 `[힌트] 해결 방법`을 보여줍니다.
 
-## 2. 프로젝트 구조
+## 3. 프로젝트 구조
 
 ```
 budget_app/
-├── models.py      # 모델: Transaction, MonthSummary (dataclass) + 입력 검증 함수
+├── models.py      # 모델: Transaction, MonthSummary, ImportResult (dataclass) + 입력 검증 함수
 ├── storage.py     # 저장소: JSONL 파일 읽기/쓰기 (TransactionRepository, CategoryStore, BudgetStore)
 ├── service.py     # 서비스: 기능 규칙 (추가/검색/요약/예산/카테고리/CSV)
 ├── cli.py         # CLI: 옵션 해석, 대화형 입력, 화면 출력
@@ -31,7 +68,7 @@ budget_app/
 
 흐름은 **CLI → Service → Storage → 파일** 순서입니다. 각 계층은 바로 아래 계층만 사용합니다.
 
-## 3. 저장 파일 위치와 형식
+## 4. 저장 파일 위치와 형식
 
 - 기본 위치는 `./data`이고, `-data-dir`로 바꿀 수 있습니다. 이 옵션은 **명령 앞에** 씁니다.
   `python -m budget_app -data-dir ./mydata list`
@@ -42,9 +79,6 @@ budget_app/
 | `transactions.jsonl` | `{"id": 1, "date": "2026-12-01", "type": "income", "category": "salary", "amount": 3000000, "memo": "월급", "tags": ["고정"]}` |
 | `categories.jsonl` | `{"name": "food"}` |
 | `budgets.jsonl` | `{"month": "2026-12", "amount": 1000000}` |
-
-**처음 실행할 때:** 파일이 없으면 자동으로 만듭니다. 카테고리가 비어 있으면 기본 카테고리
-(`food, transport, rent, salary, etc`)를 자동으로 만들고 안내 메시지를 보여줍니다. (안 A)
 
 ### JSONL vs CSV
 
@@ -64,7 +98,7 @@ budget_app/
 **처음 실행할 때:** 파일이 없으면 자동으로 만듭니다. 카테고리가 비어 있으면 기본 카테고리
 (`food, transport, rent, salary, etc`)를 자동으로 만들고 안내 메시지를 보여줍니다. (안 A)
 
-## 4. 주요 명령 예시
+## 5. 주요 명령 예시
 
 ![등록](images/등록.png)
 ```bash
@@ -116,8 +150,11 @@ python -m budget_app delete -id 3
 | ![가져오기](images/가져오기.png) | ![가져온파일](images/csv내용.png) |
 
 ```bash
-# CSV 가져오기 / 내보내기 (export는 -month 또는 -from/-to 중 하나가 꼭 필요합니다)
-python -m budget_app import -from sample.csv
+# CSV 가져오기 (정책은 6장 참고)
+python -m budget_app import -from sample.csv                # 잘못된 행이 하나라도 있으면 전체 취소
+python -m budget_app import -from sample.csv -skip-errors   # 올바른 행만 저장
+
+# CSV 내보내기 (-month 또는 -from/-to 중 하나가 꼭 필요합니다)
 python -m budget_app export -out dec.csv -month 2026-12
 python -m budget_app export -out q4.csv -from 2026-10-01 -to 2026-12-31
 ```
@@ -127,7 +164,7 @@ python -m budget_app export -out q4.csv -from 2026-10-01 -to 2026-12-31
 python -m budget_app backup
 ```
 
-## 5. import / export CSV 스키마
+## 6. import / export CSV 스키마
 
 인코딩은 UTF-8이며 첫 줄은 헤더입니다.
 
@@ -140,21 +177,74 @@ python -m budget_app backup
 | memo | N | 문자열 |
 | tags | N | 쉼표(,)로 구분한 문자열 (예: `"점심,회사"`) |
 
-- import는 잘못된 행(날짜 형식, 음수 금액, 없는 카테고리 등)을 건너뛰고, 그 행 번호와 이유를 보여줍니다.
 - 엑셀에서 저장한 UTF-8(BOM) 파일도 읽을 수 있습니다.
+- 위에 없는 열(예: `error`)이 있어도 무시하고 읽습니다.
 
-## 6. 설계 포인트
+### import 오류 처리 정책 (부분 저장 / 롤백 / 복구 기준)
+
+import는 **"먼저 전부 검사하고, 저장은 한 번에"** 합니다.
+
+```
+1단계  모든 행 검증 (저장하지 않음)
+         ├ 파일 자체 오류 → 즉시 중단, 아무것도 저장 안 함
+         └ 잘못된 행 발견 → 목록에 기록하고 계속 검사
+2단계  저장 여부 결정
+         ├ 잘못된 행 있음 + 기본       → 전체 취소 (0건 저장, exit 1)
+         └ 잘못된 행 없음 또는 -skip-errors → 올바른 행을 한 번에 저장 (원자적)
+3단계  -skip-errors 로 건너뛴 행이 있으면 <원본이름>.rejected.csv 생성
+```
+
+**① 오류 종류별 처리 기준**
+
+| 종류 | 예시 | 처리 | 저장 결과 |
+| --- | --- | --- | --- |
+| 파일 자체 오류 | 파일 없음, 필수 컬럼(헤더) 누락, 빈 파일, UTF-8 아님, 따옴표가 깨진 CSV | **즉시 중단** | 0건 (exit 1) |
+| 행 단위 오류 (기본) | 날짜 형식, 0 이하 금액, 잘못된 type, 없는 카테고리 | 끝까지 검사해 **모든 오류를 보여준 뒤 전체 취소** | 0건 (exit 1) |
+| 행 단위 오류 (`-skip-errors`) | 위와 같음 | 잘못된 행만 건너뛰고 나머지 저장 | 올바른 행만 (exit 0) |
+| 저장 도중 중단 | Ctrl+C, 디스크 가득 참 | **롤백**: 임시 파일을 지우고 원본 유지 | 0건 |
+
+**② 왜 기본값이 "전체 취소"인가**
+- 일부만 저장되면 사용자가 **어디까지 들어갔는지** 알기 어렵습니다. 그 상태에서 고친 파일을 다시 넣으면 앞부분이 **중복 저장**됩니다.
+- 전체 취소 상태에서는 데이터가 import 전과 똑같으므로, **원본 CSV를 고쳐서 그대로 다시 실행**하면 됩니다.
+- 대량 이관처럼 "되는 것부터 넣고 싶을 때"만 `-skip-errors`로 부분 저장을 선택합니다.
+
+**③ 롤백 방식**
+저장할 때는 기존 `transactions.jsonl`을 임시 파일(`.tmp`)로 복사하고, 새 행을 덧붙인 뒤 `os.replace`로 원본과 바꿉니다.
+교체 전에 오류가 나면 임시 파일만 지웁니다. 그래서 결과는 **전부 저장되거나 하나도 저장되지 않거나** 둘 중 하나입니다.
+(테스트: 3번째 행을 저장하던 중 Ctrl+C를 발생시켜도 원본은 바이트 단위로 그대로였고, 임시 파일도 남지 않았습니다.)
+
+**④ 복구 방법**
+
+| 상황 | 할 일 |
+| --- | --- |
+| 기본 모드에서 취소됨 | 화면에 나온 행 번호(예: `8행`)를 원본 CSV에서 고치고 **같은 명령을 다시 실행** |
+| `-skip-errors`로 일부 저장됨 | `sample.rejected.csv`를 열어 `error` 열을 보고 값을 고친 뒤 **이 파일만** import. 원본을 다시 넣으면 중복됨 |
+| 잘못 import한 것을 되돌리고 싶음 | import 전에 `backup`을 실행해 두고, 문제가 생기면 `data/backups/<시각>/`의 파일 3개를 `data/`로 복사 |
+
+**rejected 파일 예시** (원래 열 + `error` 열)
+```
+date,type,category,amount,memo,tags,error
+2026-12-08,expense,food,-500,잘못된 금액,,금액은 0보다 커야 합니다: -500
+2026-12-09,expense,unknown,1000,없는 카테고리,,등록되지 않은 카테고리입니다: 'unknown' (먼저 category add unknown)
+```
+
+**⑤ 알려진 한계**
+- **중복을 검사하지 않습니다.** 같은 CSV를 두 번 import하면 두 번 저장됩니다.
+- 오류가 많으면 화면에는 처음 20건만 보여주고 나머지는 개수만 표시합니다. 전체 목록은 `-skip-errors`의 rejected 파일에서 확인할 수 있습니다.
+- 행 번호는 "헤더를 1행으로 센 데이터 순서"입니다. 메모 안에 줄바꿈이 있는 행이 있으면 엑셀의 줄 번호와 다를 수 있습니다.
+
+## 7. 설계 포인트
 
 - **제너레이터 스트리밍**: `read_rows()`가 파일을 한 줄씩 `yield`하므로 큰 파일도 메모리에 전부 올리지 않습니다.
   `list -limit N`은 `heapq.nlargest`로 최신 N건만 메모리에 유지합니다.
-- **원자적 저장**: update/delete/category remove는 `*.tmp` 임시 파일에 모두 쓴 뒤 `os.replace`로 한 번에 교체합니다.
+- **원자적 저장**: update/delete/category remove/import는 `*.tmp` 임시 파일에 모두 쓴 뒤 `os.replace`로 한 번에 교체합니다.
   쓰는 도중에 오류가 나도 원본 파일은 손상되지 않습니다.
 - **데코레이터**: `@handle_errors`는 모든 예외를 "원인 + 힌트"와 종료 코드로 바꿔 줍니다.
   `@timer`는 summary/import/export의 처리 시간을 보여줍니다.
 - **타입 힌트**: 예를 들어 `def summary(self, month: str, top: int = 3) -> MonthSummary` 처럼
   무엇을 받고 무엇을 돌려주는지 함수 정의만 보고도 알 수 있습니다.
 
-## 7. 대용량 데이터(10만 건) 성능 분석
+## 8. 대용량 데이터(10만 건) 성능 분석
  
 ### 측정 조건
 - 거래 **100,000건** (`transactions.jsonl` 약 13 MB), 2026년 1~12월에 고르게 분포
@@ -172,7 +262,7 @@ python -m budget_app backup
 | `search -type expense` (결과 약 9만 건) | 1.27초 | **69.8 MB** | 결과 전체를 정렬하려고 메모리에 올림 |
 | `update` / `delete` | 0.93~0.96초 | 17.8 MB | id 찾기 1회 + 전체 다시 쓰기 1회 |
 | `category remove -replace` | 1.12초 | 17.6 MB | 사용 건수 세기 1회 + 전체 다시 쓰기 1회 |
-| `import` (10만 건) | **4.44초** | 17.6 MB | 행마다 카테고리 파일 읽기 + 파일 열고 1줄 쓰기 |
+| `import` (10만 건) | 4.44초 → **2.22초** | 17.5 MB | 개선 전: 행마다 카테고리 파일 읽기 + 1줄씩 쓰기 / 개선 후: 검증 1회 + 저장 1회 (CSV 2번 읽음) |
  
 **잘 된 점:** 제너레이터 덕분에 파일이 13 MB여도 대부분의 명령에서 메모리 증가가 **1 MB 안팎**입니다.
 데이터가 10배(100만 건)로 늘어도 메모리는 거의 그대로이고, 시간만 약 10배 늘어납니다.
@@ -183,7 +273,7 @@ python -m budget_app backup
 | --- | --- | --- | --- |
 | 1 | 모든 명령이 **파일 전체를 읽음** | 날짜나 id로 바로 찾아갈 방법(인덱스)이 없음 | 건수에 비례해 느려짐 (O(n)) |
 | 2 | 읽기 시간의 대부분이 **JSON 파싱** | 모든 줄을 `json.loads` 함 | 줄 읽기만 하면 0.02초, 파싱까지 하면 0.28초 (**약 14배**) |
-| 3 | `import`가 가장 느림 | 행마다 ① `categories.jsonl`을 다시 읽고 ② 파일을 열고 닫으며 1줄씩 씀 | 10만 건에 4.4초 |
+| 3 | `import`가 가장 느림 | 행마다 ① `categories.jsonl`을 다시 읽고 ② 파일을 열고 닫으며 1줄씩 씀 | 10만 건에 4.4초 (개선 전) |
 | 4 | `add`가 매번 전체를 읽음 | `next_id()`가 가장 큰 id를 찾으려고 전체를 읽음 | 1건 추가에 0.27초 |
 | 5 | `update`/`delete`는 전체를 다시 씀 | JSONL은 중간 한 줄만 고칠 수 없음. 게다가 `find` 때문에 전체를 2번 읽음 | 1건 수정에 약 1초 |
 | 6 | 결과가 많은 `search`는 메모리 증가 | `-limit`이 없으면 최신순 정렬을 위해 결과 전체를 리스트로 만듦 | 9만 건이면 약 52 MB 증가 |
@@ -193,7 +283,7 @@ python -m budget_app backup
 | 병목 | 개선 방안 | 기대 효과 (근거) | 난이도 |
 | --- | --- | --- | --- |
 | 2 | **문자열 사전 필터:** 기간 조건이 있으면 `'"date": "2026-06-' in line`처럼 문자열로 먼저 거르고, 통과한 줄만 `json.loads` | 6월 요약 기준 0.28초 → **0.06초** (실험으로 확인) | 쉬움 |
-| 3 | **배치 처리:** 카테고리 목록은 시작할 때 1번만 읽고 `set`으로 검사, 파일은 1번만 열어서 한꺼번에 씀 | 행마다 반복하던 파일 열기와 읽기가 1번으로 줄어듦 | 쉬움 |
+| 3 | **배치 처리 (적용 완료):** 카테고리 목록은 시작할 때 1번만 읽고 `set`으로 검사, 파일은 1번만 열어서 한꺼번에 씀 | 4.44초 → **2.22초** (검증 단계가 추가됐는데도 절반으로 줄어듦) | 쉬움 |
 | 4 | **마지막 줄에서 id 읽기:** id는 항상 증가하는 순서로 append되므로 파일 끝 몇 KB만 읽음 | 0.27초 → **0.06ms** (실험으로 확인) | 쉬움 |
 | 5 | `find` 없이 다시 쓰면서 찾았는지만 표시 → 읽기 2회를 1회로. 여러 건 수정은 한 번의 재작성으로 묶음 | update/delete 시간 약 30% 감소 예상 | 보통 |
 | 6 | `search` 기본 `-limit` 값 지정, 또는 결과를 파일 순서대로 바로 출력하는 옵션 추가 | 메모리를 항상 N건 수준으로 유지 | 쉬움 |
@@ -202,7 +292,7 @@ python -m budget_app backup
 | - | **병렬 처리:** `multiprocessing`으로 파일을 구간별로 나눠 집계 | 2코어 환경에서 이론상 최대 약 2배. 프로세스를 띄우는 비용이 있어 10만 건 규모에서는 효과가 작음 | 어려움 |
 | - | **SQLite (`sqlite3`, 표준 라이브러리):** 인덱스, 부분 수정, 트랜잭션을 DB가 대신 처리 | 100만 건 이상이면 가장 현실적인 선택 | 보통 (과제의 "JSONL/CSV 저장" 조건 밖) |
  
-**우선순위:** 쉬운 방법부터 적용합니다. ① 문자열 사전 필터, ② import 배치 처리, ③ 마지막 줄 id만 적용해도 효과가 큽니다.
+**우선순위:** 쉬운 방법부터 적용합니다. ② import 배치 처리는 이미 적용했고, 나머지 ① 문자열 사전 필터와 ③ 마지막 줄 id만 적용해도 효과가 큽니다.
 기간 조건이 있는 명령(`summary`, `export`, 기간 `search`)과 `add`는 10만 건에서 **0.1초 안팎**으로 줄어들 것으로 예상합니다.
 조건이 없는 `list`는 여전히 전체를 파싱해야 하므로 그대로입니다.
 인덱스나 파일 분할은 100만 건 이상이 되어서 이 방법으로도 부족할 때 검토합니다.

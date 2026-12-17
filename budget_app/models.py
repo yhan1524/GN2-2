@@ -1,6 +1,7 @@
 """모델 계층: 데이터 구조(dataclass)와 입력 검증 함수."""
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 TYPES = ("income", "expense")
 
@@ -45,6 +46,16 @@ class MonthSummary:
     @property
     def balance(self) -> int:
         return self.income - self.expense
+
+
+@dataclass
+class ImportResult:
+    """CSV 가져오기 결과."""
+    total: int                          # CSV 데이터 행 수
+    saved: int                          # 저장된 건수
+    errors: list[str]                   # "3행: 원인" 목록
+    aborted: bool = False               # True 면 아무것도 저장하지 않음
+    rejected_file: Path | None = None   # 건너뛴 행을 모아 둔 CSV
 
 
 # ---------- 입력 검증: 잘못된 값이면 ValueError 를 발생시킨다 ----------

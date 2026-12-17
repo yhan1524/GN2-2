@@ -1,6 +1,7 @@
 """저장소 계층: JSONL 파일 읽기/쓰기만 담당한다."""
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -35,12 +36,15 @@ class JsonlFile:
         with open(self.path, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    def write_rows(self, rows: Iterable[dict]) -> None:
+    def write_rows(self, rows: Iterable[dict], keep_existing: bool = False) -> None:
         """임시 파일에 모두 쓴 뒤 os.replace 로 한 번에 교체한다(원자적 저장).
-        중간에 오류가 나도 원본 파일은 그대로 남는다."""
+        중간에 오류가 나도 원본 파일은 그대로 남는다.
+        keep_existing=True 면 기존 내용 뒤에 rows 를 덧붙인다(일괄 추가용)."""
         tmp = self.path.with_suffix(".tmp")
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
+            if keep_existing:
+                shutil.copyfile(self.path, tmp)
+            with open(tmp, "a" if keep_existing else "w", encoding="utf-8") as f:
                 for row in rows:
                     f.write(json.dumps(row, ensure_ascii=False) + "\n")
             os.replace(tmp, self.path)
@@ -61,6 +65,10 @@ class TransactionRepository(JsonlFile):
 
     def save_all(self, txs: Iterable[Transaction]) -> None:
         self.write_rows(tx.to_dict() for tx in txs)
+
+    def append_many(self, txs: Iterable[Transaction]) -> None:
+        """여러 건을 한 번에 추가한다. 전부 저장되거나, 하나도 저장되지 않는다."""
+        self.write_rows((tx.to_dict() for tx in txs), keep_existing=True)
 
     def next_id(self) -> int:
         return max((tx.id for tx in self.read_all()), default=0) + 1

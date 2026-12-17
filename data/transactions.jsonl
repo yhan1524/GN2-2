@@ -1,7 +1,7 @@
 {"id": 1, "date": "2026-12-01", "type": "income", "category": "salary", "amount": 3000000, "memo": "12월 월급", "tags": []}
 {"id": 2, "date": "2026-12-02", "type": "expense", "category": "rent", "amount": 700000, "memo": "월세", "tags": ["고정비", "필수"]}
+{"id": 3, "date": "2026-12-03", "type": "expense", "category": "food", "amount": 12000, "memo": "점심 김치찌개", "tags": ["점심"]}
 {"id": 4, "date": "2026-12-05", "type": "expense", "category": "transport", "amount": 55000, "memo": "교통카드 충전", "tags": []}
 {"id": 5, "date": "2026-12-07", "type": "expense", "category": "food", "amount": 48000, "memo": "친구 저녁", "tags": ["저녁", "모임"]}
 {"id": 6, "date": "2026-11-28", "type": "expense", "category": "food", "amount": 9000, "memo": "편의점", "tags": []}
-{"id": 7, "date": "2026-12-16", "type": "expense", "category": "food", "amount": 2000, "memo": "카페", "tags": []}
-{"id": 8, "date": "2026-12-10", "type": "expense", "category": "etc", "amount": 7900, "memo": "구독료", "tags": []}
+{"id": 7, "date": "2026-12-16", "type": "expense", "category": "food", "amount": 5000, "memo": "김밥천국", "tags": []}
