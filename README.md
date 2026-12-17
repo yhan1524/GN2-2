@@ -153,7 +153,9 @@ python -m budget_app delete -id 3
 # CSV 가져오기 (정책은 6장 참고)
 python -m budget_app import -from sample.csv                # 잘못된 행이 하나라도 있으면 전체 취소
 python -m budget_app import -from sample.csv -skip-errors   # 올바른 행만 저장
-
+```
+![내보내기](images/내보내기.png)
+```bash
 # CSV 내보내기 (-month 또는 -from/-to 중 하나가 꼭 필요합니다)
 python -m budget_app export -out dec.csv -month 2026-12
 python -m budget_app export -out q4.csv -from 2026-10-01 -to 2026-12-31
