@@ -5,3 +5,4 @@
 {"id": 5, "date": "2026-12-07", "type": "expense", "category": "food", "amount": 48000, "memo": "친구 저녁", "tags": ["저녁", "모임"]}
 {"id": 6, "date": "2026-11-28", "type": "expense", "category": "food", "amount": 9000, "memo": "편의점", "tags": []}
 {"id": 7, "date": "2026-12-16", "type": "expense", "category": "food", "amount": 5000, "memo": "김밥천국", "tags": []}
+{"id": 8, "date": "2026-12-15", "type": "income", "category": "etc", "amount": 50000, "memo": "판매", "tags": []}

@@ -55,7 +55,7 @@ class BudgetService:
         return name
 
     def make_transaction(self, tx_id: int, date: str, type: str, category: str,
-                         amount: str, memo: str = "", tags: str = "",
+                         amount: str | int, memo: str = "", tags: str = "",
                          known_categories: set[str] | None = None) -> Transaction:
         """모든 필드를 검증한 뒤 Transaction 을 만든다 (add/update/import 공통)."""
         return Transaction(
@@ -68,8 +68,10 @@ class BudgetService:
             tags=parse_tags(tags or ""),
         )
 
-    def add(self, **fields: str) -> Transaction:
-        tx = self.make_transaction(self.transactions.next_id(), **fields)
+    def add(self, date: str, type: str, category: str, amount: str | int,
+            memo: str = "", tags: str = "") -> Transaction:
+        tx = self.make_transaction(self.transactions.next_id(),
+                                   date, type, category, amount, memo, tags)
         self.transactions.append(tx)
         return tx
 
@@ -86,7 +88,8 @@ class BudgetService:
         fields = {"date": old.date, "type": old.type, "category": old.category,
                   "amount": str(old.amount), "memo": old.memo, "tags": ",".join(old.tags)}
         fields.update(changes)
-        new = self.make_transaction(tx_id, **fields)
+        new = self.make_transaction(tx_id, fields["date"], fields["type"], fields["category"],
+                                    fields["amount"], fields["memo"], fields["tags"])
         self.transactions.replace(tx_id, new)
         return new
 

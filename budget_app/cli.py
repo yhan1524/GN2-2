@@ -2,7 +2,7 @@
 import argparse
 from datetime import date
 from pathlib import Path
-from typing import Callable, TypeVar
+from typing import Callable, NoReturn, TypeVar
 
 from . import formatter
 from .decorators import handle_errors, timer
@@ -131,7 +131,7 @@ def cmd_backup(svc: BudgetService, args: argparse.Namespace) -> None:
 class Parser(argparse.ArgumentParser):
     """옵션 오류도 '원인 + 힌트' 형식으로 출력한다 (종료 코드 2)."""
 
-    def error(self, message: str) -> None:
+    def error(self, message: str) -> NoReturn:
         self.exit(2, f"[오류] {message}\n[힌트] {self.prog} -help 로 사용법을 확인하세요.\n")
 
 
