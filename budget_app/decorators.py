@@ -1,4 +1,5 @@
 """공통 관심사(예외 처리, 시간 측정)를 데코레이터로 분리한다."""
+import errno
 import sys
 import time
 from functools import wraps
@@ -25,9 +26,21 @@ def handle_errors(func: Callable[..., int]) -> Callable[..., int]:
         except ValueError as e:
             _show_error(str(e), "입력 형식을 확인하세요. 사용법은 -help 로 볼 수 있습니다.")
         except PermissionError as e:
-            _show_error(f"파일 권한이 없습니다: {e.filename}", "파일이 다른 프로그램에서 열려 있지 않은지 확인하세요.")
+            _show_error(f"파일 권한이 없습니다: {e.filename}",
+                        "엑셀 등 다른 프로그램에서 파일을 닫거나, 쓰기 권한이 있는 폴더를 -data-dir 로 지정하세요.")
+        except IsADirectoryError as e:
+            _show_error(f"파일 이름 대신 폴더를 지정했습니다: {e.filename}",
+                        "파일 이름까지 적으세요. 예: -out ./dec.csv")
+        except NotADirectoryError as e:
+            _show_error(f"폴더 자리에 파일이 있습니다: {e.filename}",
+                        "-data-dir 에는 폴더 경로를 지정하세요. 예: -data-dir ./data")
         except OSError as e:
-            _show_error(f"파일 처리 중 오류: {e.strerror} ({e.filename})", "경로와 디스크 상태를 확인하세요.")
+            if e.errno == errno.ENOSPC:
+                _show_error("디스크 공간이 부족해 저장하지 못했습니다.",
+                            "공간을 확보한 뒤 다시 실행하세요. 기존 데이터는 바뀌지 않았습니다.")
+            else:
+                _show_error(f"파일 처리 중 오류: {e.strerror} ({e.filename})",
+                            "경로가 맞는지, 파일이 다른 프로그램에서 쓰이고 있지 않은지 확인하세요.")
         except (KeyboardInterrupt, EOFError):
             print("\n입력이 취소되었습니다.", file=sys.stderr)
             return 130

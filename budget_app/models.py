@@ -24,12 +24,35 @@ class Transaction:
     amount: int        # 양수 정수
     memo: str = ""
     tags: list[str] = field(default_factory=list)
+    rule_id: int | None = None   # 반복 규칙으로 만든 거래면 그 규칙의 id
+
+    def to_dict(self) -> dict:
+        data = asdict(self)
+        if data["rule_id"] is None:       # 일반 거래는 rule_id 를 저장하지 않음
+            del data["rule_id"]
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Transaction":
+        return cls(**data)
+
+
+@dataclass
+class RecurringRule:
+    """반복 내역 규칙 1개 (예: 매월 25일 월급)."""
+    id: int
+    day: int           # 매월 며칠 (1~31)
+    type: str
+    category: str
+    amount: int
+    memo: str = ""
+    tags: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Transaction":
+    def from_dict(cls, data: dict) -> "RecurringRule":
         return cls(**data)
 
 
@@ -56,6 +79,15 @@ class ImportResult:
     errors: list[str]                   # "3행: 원인" 목록
     aborted: bool = False               # True 면 아무것도 저장하지 않음
     rejected_file: Path | None = None   # 건너뛴 행을 모아 둔 CSV
+
+
+@dataclass
+class ApplyResult:
+    """반복 내역 적용 결과."""
+    month: str
+    created: list[Transaction]          # 새로 만든 거래
+    skipped: list[str]                  # 건너뛴 규칙과 이유
+    adjusted: list[str]                 # 날짜를 그 달 마지막 날로 맞춘 규칙
 
 
 # ---------- 입력 검증: 잘못된 값이면 ValueError 를 발생시킨다 ----------
@@ -89,6 +121,17 @@ def check_amount(text: str | int) -> int:
     if amount <= 0:
         raise ValueError(f"금액은 0보다 커야 합니다: {amount}")
     return amount
+
+
+def check_day(text: str | int) -> int:
+    """매월 며칠: 1~31"""
+    try:
+        day = int(str(text).strip())
+    except ValueError:
+        raise ValueError(f"날짜(일)는 숫자여야 합니다: '{text}'") from None
+    if not 1 <= day <= 31:
+        raise ValueError(f"날짜(일)는 1~31 사이여야 합니다: {day}")
+    return day
 
 
 def parse_tags(text: str) -> list[str]:

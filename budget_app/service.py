@@ -1,4 +1,5 @@
 """서비스 계층: 저장소를 조합해 실제 기능(규칙)을 구현한다. 출력(print)은 하지 않는다."""
+import calendar
 import csv
 import heapq
 import itertools
@@ -8,9 +9,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Iterator
 
-from .models import (AppError, ImportResult, MonthSummary, Transaction, check_amount,
-                     check_date, check_month, check_type, parse_tags)
-from .storage import BudgetStore, CategoryStore, TransactionRepository
+from .models import (AppError, ApplyResult, ImportResult, MonthSummary, RecurringRule,
+                     Transaction, check_amount, check_date, check_day, check_month,
+                     check_type, parse_tags)
+from .storage import BudgetStore, CategoryStore, RecurringStore, TransactionRepository
 
 CSV_COLUMNS = ["date", "type", "category", "amount", "memo", "tags"]
 REQUIRED_COLUMNS = {"date", "type", "category", "amount"}
@@ -42,6 +44,7 @@ class BudgetService:
         self.transactions = TransactionRepository(data_dir / "transactions.jsonl")
         self.categories = CategoryStore(data_dir / "categories.jsonl")
         self.budgets = BudgetStore(data_dir / "budgets.jsonl")
+        self.recurring = RecurringStore(data_dir / "recurring.jsonl")
         self.created_defaults = self.categories.ensure_defaults()
 
     # ---------- 거래 ----------
@@ -90,6 +93,7 @@ class BudgetService:
         fields.update(changes)
         new = self.make_transaction(tx_id, fields["date"], fields["type"], fields["category"],
                                     fields["amount"], fields["memo"], fields["tags"])
+        new.rule_id = old.rule_id          # 반복 규칙으로 만든 거래라는 표시는 유지
         self.transactions.replace(tx_id, new)
         return new
 
@@ -268,6 +272,71 @@ class BudgetService:
     def backup(self) -> Path:
         folder = self.data_dir / "backups" / datetime.now().strftime("%Y%m%d_%H%M%S")
         folder.mkdir(parents=True, exist_ok=True)
-        for store in (self.transactions, self.categories, self.budgets):
+        for store in (self.transactions, self.categories, self.budgets, self.recurring):
             shutil.copy2(store.path, folder)
         return folder
+
+    # ---------- 반복 내역 (보너스) ----------
+    def add_rule(self, day: str | int, type: str, category: str, amount: str | int,
+                 memo: str = "", tags: str = "") -> RecurringRule:
+        rule = RecurringRule(
+            id=self.recurring.next_id(),
+            day=check_day(day),
+            type=check_type(type),
+            category=self.check_category(category),
+            amount=check_amount(amount),
+            memo=(memo or "").strip(),
+            tags=parse_tags(tags or ""),
+        )
+        self.recurring.add(rule)
+        return rule
+
+    def list_rules(self) -> list[RecurringRule]:
+        return sorted(self.recurring.load(), key=lambda r: (r.day, r.id))
+
+    def remove_rule(self, rule_id: int) -> RecurringRule:
+        for rule in self.recurring.load():
+            if rule.id == rule_id:
+                self.recurring.remove(rule_id)
+                return rule
+        raise AppError(f"id {rule_id} 인 반복 내역이 없습니다.", "recurring list 로 id 를 확인하세요.")
+
+    def apply_rules(self, month: str) -> ApplyResult:
+        """[규칙] 그 달에 아직 만들지 않은 규칙만 거래로 만들어 한 번에 저장한다.
+        - 31일 규칙을 30일까지인 달에 적용하면 그 달의 마지막 날로 맞춘다
+        - 같은 달에 이미 만든 규칙은 건너뛴다 (거래의 rule_id 로 확인)
+        - 카테고리가 삭제된 규칙은 건너뛰고 이유를 남긴다"""
+        month = check_month(month)
+        rules = self.list_rules()
+        if not rules:
+            raise AppError("등록된 반복 내역이 없습니다.", "먼저 recurring add 로 규칙을 등록하세요.")
+
+        year, mon = int(month[:4]), int(month[5:7])
+        last_day = calendar.monthrange(year, mon)[1]          # 그 달의 마지막 날 (28~31)
+        done = {tx.rule_id for tx in self.filter(*month_range(month)) if tx.rule_id is not None}
+        known = set(self.categories.names())
+        ids = itertools.count(self.transactions.next_id())
+
+        created: list[Transaction] = []
+        skipped: list[str] = []
+        adjusted: list[str] = []
+        for rule in rules:
+            if rule.id in done:
+                skipped.append(f"규칙 {rule.id} ({rule.memo or rule.category}): {month}에 이미 생성됨")
+                continue
+            if rule.category not in known:
+                skipped.append(f"규칙 {rule.id} ({rule.memo or rule.category}): "
+                               f"카테고리 '{rule.category}' 가 삭제되어 만들 수 없음")
+                continue
+            day = min(rule.day, last_day)
+            if day != rule.day:
+                adjusted.append(f"규칙 {rule.id} ({rule.memo or rule.category}): "
+                                f"{rule.day}일 → {month}-{day:02d} (그 달의 마지막 날)")
+            tx = self.make_transaction(next(ids), f"{month}-{day:02d}", rule.type, rule.category,
+                                       rule.amount, rule.memo, ",".join(rule.tags), known)
+            tx.rule_id = rule.id
+            created.append(tx)
+
+        if created:
+            self.transactions.append_many(created)            # 원자적으로 한 번에 저장
+        return ApplyResult(month, created, skipped, adjusted)

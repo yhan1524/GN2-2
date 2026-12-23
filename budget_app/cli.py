@@ -6,7 +6,7 @@ from typing import Callable, NoReturn, TypeVar
 
 from . import formatter
 from .decorators import handle_errors, timer
-from .models import AppError, check_amount, check_date, check_type
+from .models import AppError, check_amount, check_date, check_day, check_type
 from .service import BudgetService
 
 T = TypeVar("T")
@@ -127,6 +127,42 @@ def cmd_backup(svc: BudgetService, args: argparse.Namespace) -> None:
     print(f"[완료] 백업 폴더: {svc.backup()}")
 
 
+def cmd_recurring_add(svc: BudgetService, args: argparse.Namespace) -> None:
+    print("반복 내역을 등록합니다. (취소: Ctrl+C)")
+    print("등록된 카테고리:", ", ".join(svc.categories.names()))
+    rule = svc.add_rule(
+        day=ask("매월 며칠 (1~31, 31이면 짧은 달은 마지막 날)", check_day),
+        type=ask("타입 (income/expense)", check_type),
+        category=ask("카테고리", svc.check_category),
+        amount=ask("금액 (양수)", check_amount),
+        memo=input("메모 (선택, 예: 월급): "),
+        tags=input("태그 (선택, 쉼표로 구분): "),
+    )
+    print(f"[완료] 반복 내역을 등록했습니다. 규칙 id = {rule.id} (매월 {rule.day}일)")
+    print("[안내] 거래로 만들려면: recurring apply -month YYYY-MM")
+
+
+def cmd_recurring_list(svc: BudgetService, args: argparse.Namespace) -> None:
+    formatter.print_rules(svc.list_rules())
+
+
+def cmd_recurring_remove(svc: BudgetService, args: argparse.Namespace) -> None:
+    rule = svc.remove_rule(args.id)
+    print(f"[완료] 반복 내역 {rule.id} ({rule.memo or rule.category}) 을(를) 삭제했습니다.")
+    print("[안내] 이미 만들어진 거래는 그대로 남습니다.")
+
+
+def cmd_recurring_apply(svc: BudgetService, args: argparse.Namespace) -> None:
+    result = svc.apply_rules(args.month)
+    for note in result.adjusted:
+        print(f"  [날짜 조정] {note}")
+    for note in result.skipped:
+        print(f"  [건너뜀] {note}")
+    if result.created:
+        formatter.print_transactions(result.created)
+    print(f"[완료] {result.month}: {len(result.created)}건 생성, {len(result.skipped)}건 건너뜀")
+
+
 # ---------- 옵션 정의 ----------
 class Parser(argparse.ArgumentParser):
     """옵션 오류도 '원인 + 힌트' 형식으로 출력한다 (종료 코드 2)."""
@@ -215,6 +251,15 @@ def build_parser() -> Parser:
     p.add_argument("-to", dest="end", metavar="YYYY-MM-DD")
 
     new_command(sub, "backup", "데이터 백업 (보너스)", cmd_backup)
+
+    recurring = new_command(sub, "recurring", "반복 내역 관리 (보너스)")
+    rec_sub = recurring.add_subparsers(dest="action", metavar="<add|list|remove|apply>", required=True)
+    new_command(rec_sub, "add", "반복 내역 등록 (대화형)", cmd_recurring_add)
+    new_command(rec_sub, "list", "반복 내역 목록", cmd_recurring_list)
+    p = new_command(rec_sub, "remove", "반복 내역 삭제", cmd_recurring_remove)
+    p.add_argument("-id", type=int, required=True)
+    p = new_command(rec_sub, "apply", "반복 내역을 그 달의 거래로 생성", cmd_recurring_apply)
+    p.add_argument("-month", required=True, metavar="YYYY-MM", help="거래를 만들 월")
     return parser
 
 

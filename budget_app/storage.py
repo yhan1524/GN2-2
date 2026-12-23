@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 from typing import Iterable, Iterator
 
-from .models import AppError, Transaction
+from .models import AppError, RecurringRule, Transaction
 
 DEFAULT_CATEGORIES = ["food", "transport", "rent", "salary", "etc"]
 
@@ -118,3 +118,19 @@ class BudgetStore(JsonlFile):
         budgets = self.load()
         budgets[month] = amount
         self.write_rows({"month": m, "amount": a} for m, a in sorted(budgets.items()))
+
+
+class RecurringStore(JsonlFile):
+    """recurring.jsonl  (예: {"id": 1, "day": 25, "type": "income", "category": "salary", ...})"""
+
+    def load(self) -> list[RecurringRule]:
+        return [RecurringRule.from_dict(row) for row in self.read_rows()]
+
+    def next_id(self) -> int:
+        return max((rule.id for rule in self.load()), default=0) + 1
+
+    def add(self, rule: RecurringRule) -> None:
+        self.append_row(rule.to_dict())
+
+    def remove(self, rule_id: int) -> None:
+        self.write_rows(r.to_dict() for r in self.load() if r.id != rule_id)

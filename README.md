@@ -19,6 +19,7 @@
 | | `itertools` | `count` | service | import할 때 id를 1, 2, 3… 순서대로 발급 |
 | **날짜/시간** | `datetime` | `datetime`, `date` | models, service, cli | 날짜 형식 검증 (`strptime`), 오늘 날짜, 백업 폴더 이름 |
 | | `time` | `perf_counter` | decorators | `@timer` 처리 시간 측정 |
+| | `calendar` | `monthrange` | service | 반복 내역을 만들 때 그 달의 마지막 날(28~31일) 계산 |
 | **CLI** | `argparse` | `ArgumentParser` 등 | cli | 명령과 옵션 해석, `-help` 출력 |
 | | `sys` | `exit`, `stderr` | `__main__`, decorators | 종료 코드 전달, 오류를 stderr로 출력 |
 | | `errno` | `ENOSPC` | decorators | 디스크 공간 부족 오류를 구분해 안내 |
@@ -33,7 +34,7 @@
 | `__main__.py` | sys |
 | `models.py` | dataclasses, datetime, pathlib |
 | `storage.py` | json, os, shutil, pathlib, typing |
-| `service.py` | csv, heapq, itertools, shutil, collections, datetime, pathlib, typing |
+| `service.py` | csv, calendar, heapq, itertools, shutil, collections, datetime, pathlib, typing |
 | `decorators.py` | errno, sys, time, functools, typing |
 | `formatter.py` | unicodedata |
 | `cli.py` | argparse, datetime, pathlib, typing |
@@ -102,8 +103,8 @@ $ echo $?
 
 ```
 budget_app/
-├── models.py      # 모델: Transaction, MonthSummary, ImportResult (dataclass) + 입력 검증 함수
-├── storage.py     # 저장소: JSONL 파일 읽기/쓰기 (TransactionRepository, CategoryStore, BudgetStore)
+├── models.py      # 모델: Transaction, RecurringRule, MonthSummary, ImportResult, ApplyResult (dataclass) + 입력 검증 함수
+├── storage.py     # 저장소: JSONL 파일 읽기/쓰기 (TransactionRepository, CategoryStore, BudgetStore, RecurringStore)
 ├── service.py     # 서비스: 기능 규칙 (추가/검색/요약/예산/카테고리/CSV)
 ├── cli.py         # CLI: 옵션 해석, 대화형 입력, 화면 출력
 ├── formatter.py   # 출력 포맷: 표 정렬 (한글 폭 고려)
@@ -131,8 +132,9 @@ budget_app/
 | `TransactionRepository` | `transactions.jsonl` | `read_all()`, `append()`, `append_many()`, `replace()`, `next_id()` | 거래를 `Transaction` 객체로 변환해 읽기/추가/수정/삭제, 새 id 계산 |
 | `CategoryStore` | `categories.jsonl` | `names()`, `add()`, `remove()`, `ensure_defaults()` | 카테고리 목록 관리, 비어 있으면 기본 카테고리 생성 |
 | `BudgetStore` | `budgets.jsonl` | `load()`, `get()`, `set()` | 월별 예산 저장, 같은 달은 덮어쓰기 |
+| `RecurringStore` | `recurring.jsonl` | `load()`, `add()`, `remove()`, `next_id()` | 반복 내역 규칙 관리 (보너스) |
 
-세 클래스 모두 `JsonlFile`을 상속하므로, 파일을 여는 방법이나 원자적 저장 방식은 부모 클래스 한 곳에만 있습니다.
+네 클래스 모두 `JsonlFile`을 상속하므로, 파일을 여는 방법이나 원자적 저장 방식은 부모 클래스 한 곳에만 있습니다.
 
 ## 4. 저장 파일 위치와 형식
 
@@ -145,6 +147,10 @@ budget_app/
 | `transactions.jsonl` | `{"id": 1, "date": "2026-12-01", "type": "income", "category": "salary", "amount": 3000000, "memo": "월급", "tags": ["고정"]}` |
 | `categories.jsonl` | `{"name": "food"}` |
 | `budgets.jsonl` | `{"month": "2026-12", "amount": 1000000}` |
+| `recurring.jsonl` | `{"id": 1, "day": 25, "type": "income", "category": "salary", "amount": 3000000, "memo": "월급", "tags": []}` |
+
+- `recurring.jsonl`은 보너스 과제인 반복 내역 규칙을 저장합니다 (9장).
+- 반복 규칙으로 만든 거래에는 `"rule_id": 1`처럼 어느 규칙에서 나왔는지가 함께 저장됩니다. 일반 거래에는 이 필드가 없습니다.
 
 ### JSONL vs CSV
 
@@ -368,19 +374,19 @@ $ python -m budget_app export -out x.csv                   # 기간 조건 없�
 ```
 ![백업](images/백업.png)
 ```bash
-# 백업 (data/backups/YYYYMMDD_HHMMSS/ 에 3개 파일을 복사합니다)
+# 백업 (data/backups/YYYYMMDD_HHMMSS/ 에 데이터 파일 4개를 복사합니다)
 python -m budget_app backup
 ```
 
 **백업에서 복원하는 방법**
 
-복원은 백업 폴더의 파일 3개를 `data/`에 다시 복사하면 됩니다. 아래는 실수로 삭제한 거래를 되살리는 예입니다.
+복원은 백업 폴더의 파일 4개를 `data/`에 다시 복사하면 됩니다. 아래는 실수로 삭제한 거래를 되살리는 예입니다.
 ```
 # 1) 백업
 $ python -m budget_app backup
 [완료] 백업 폴더: data/backups/20261218_114215
 $ ls data/backups/20261218_114215
-budgets.jsonl  categories.jsonl  transactions.jsonl
+budgets.jsonl  categories.jsonl  recurring.jsonl  transactions.jsonl
 
 # 2) 실수로 월급 거래를 삭제
 $ python -m budget_app delete -id 1
@@ -398,6 +404,33 @@ $ python -m budget_app search -category salary
 ```
 - 복원하면 **백업 이후에 바꾼 내용은 모두 사라집니다.** 복원 직전에 `backup`을 한 번 더 해 두면, 복원을 되돌릴 수도 있습니다.
 - 백업 폴더 이름의 시각(`YYYYMMDD_HHMMSS`)을 보고 되돌아갈 시점을 고릅니다.
+
+```bash
+# 반복 내역 (보너스, 9장 참고)
+python -m budget_app recurring add                    # 대화형: 매월 며칠 → 타입 → 카테고리 → 금액 → 메모 → 태그
+python -m budget_app recurring list
+python -m budget_app recurring apply -month 2027-02   # 그 달의 거래로 생성
+python -m budget_app recurring remove -id 3           # 규칙만 삭제 (이미 만든 거래는 남음)
+```
+```
+$ python -m budget_app recurring list
+  ID  매월    타입     카테고리            금액  메모 [태그]
+----------------------------------------------------------------------
+   3  10일    expense  transport       55,000원  교통카드
+   1  25일    income   salary       3,000,000원  월급 [고정]
+   2  31일    expense  rent           700,000원  월세 [고정비, 필수]
+총 3개
+
+$ python -m budget_app recurring apply -month 2027-02
+  [날짜 조정] 규칙 2 (월세): 31일 → 2027-02-28 (그 달의 마지막 날)
+  ID  날짜        타입     카테고리            금액  메모 [태그]
+--------------------------------------------------------------------------
+   7  2027-02-10  expense  transport       55,000원  교통카드
+   8  2027-02-25  income   salary       3,000,000원  월급 [고정]
+   9  2027-02-28  expense  rent           700,000원  월세 [고정비, 필수]
+총 3건
+[완료] 2027-02: 3건 생성, 0건 건너뜀
+```
 
 ## 6. import / export CSV 스키마
 
@@ -476,7 +509,7 @@ import는 **"먼저 전부 검사하고, 저장은 한 번에"** 합니다.
 | --- | --- |
 | 기본 모드에서 취소됨 | 화면에 나온 행 번호(예: `8행`)를 원본 CSV에서 고치고 **같은 명령을 다시 실행** |
 | `-skip-errors`로 일부 저장됨 | `sample.rejected.csv`를 열어 `error` 열을 보고 값을 고친 뒤 **이 파일만** import. 원본을 다시 넣으면 중복됨 |
-| 잘못 import한 것을 되돌리고 싶음 | import 전에 `backup`을 실행해 두고, 문제가 생기면 `data/backups/<시각>/`의 파일 3개를 `data/`로 복사 |
+| 잘못 import한 것을 되돌리고 싶음 | import 전에 `backup`을 실행해 두고, 문제가 생기면 `data/backups/<시각>/`의 파일 4개를 `data/`로 복사 |
 
 **rejected 파일로 깨진 행 복구하기 (전체 과정)**
 ```
@@ -586,6 +619,28 @@ update/delete/category remove/import는 `*.tmp` 임시 파일에 모두 쓴 뒤 
 - **계층 책임 유지:** 서비스와 저장소는 문제가 생기면 `raise AppError(원인, 힌트)`만 하면 됩니다. 출력(`print`)과 종료 코드는 몰라도 됩니다.
 - **한 곳에서 수정:** 오류 출력 형식이나 종료 코드 규칙을 바꿀 때 `decorators.py`만 고칩니다.
 
+**`@wraps(func)`를 붙이는 이유**
+
+데코레이터를 붙이면 원래 함수 자리에 `wrapper`가 들어갑니다. 그냥 두면 함수 이름이 `wrapper`로 바뀌고 설명(docstring)도 사라집니다.
+`functools.wraps`는 원래 함수의 이름, 설명, 모듈 정보를 `wrapper`에 복사해 주는 데코레이터입니다. 그래서 감싼 뒤에도 겉으로는 원래 함수처럼 보이고, 원래 함수는 `__wrapped__`로 꺼낼 수 있습니다.
+
+```python
+def timer(func):
+    @wraps(func)                   # func 의 정보를 wrapper 에 복사
+    def wrapper(*args, **kwargs):
+        ...
+    return wrapper
+```
+
+| 확인한 값 | `@wraps` 없음 | `@wraps` 있음 |
+| --- | --- | --- |
+| `함수.__name__` | `wrapper` | `cmd_import` |
+| `함수.__doc__` (설명) | `None` | CSV 거래를 일괄 등록한다. |
+| `함수.__wrapped__` | 없음 | 원래 함수 |
+
+(같은 데코레이터를 `@wraps` 없이/있이 만들어 실제로 실행한 결과입니다.)
+이름이 바뀌면 오류 메시지, 로그, `help()`, 디버거에서 어떤 함수인지 알기 어렵고, 데코레이터가 여러 개면 전부 `wrapper`로 보입니다. 그래서 `handle_errors`와 `timer` 모두 `@wraps(func)`를 붙였습니다.
+
 > 과제 문구의 공통 관심사(로그/예외/시간 측정) 중 **예외 처리와 시간 측정**을 데코레이터로 구현했습니다. 로그는 따로 구현하지 않았습니다.
 > 필요하면 같은 모양의 `@log` 데코레이터를 만들어 `main()`에 붙이면, 실행한 명령과 종료 코드를 파일에 남길 수 있습니다.
 
@@ -609,7 +664,39 @@ def cmd_export(svc, args):
 
 ### 타입 힌트
 
-함수 정의만 보고 무엇을 받고 무엇을 돌려주는지 알 수 있고, 편집기가 잘못된 사용을 미리 알려줍니다.
+**타입 힌트란** 변수, 매개변수, 반환값이 어떤 타입이어야 하는지 코드에 적어 두는 표시입니다.
+콜론(`:`) 뒤에 타입을, 화살표(`->`) 뒤에 반환 타입을 씁니다.
+
+```python
+def summary(self, month: str, top: int = 3) -> MonthSummary:
+#                   ↑ 매개변수: 타입   ↑ 기본값도 함께    ↑ -> 반환 타입
+    income: int = 0                  # 변수: 타입 = 값
+```
+
+| 쓰는 법 | 뜻 | 이 앱의 예 |
+| --- | --- | --- |
+| `x: str` | 문자열 | `month: str` |
+| `-> int` | 정수를 돌려줌 | `next_id() -> int` |
+| `-> None` | 돌려주는 값이 없음 | `append(tx) -> None` |
+| `list[str]`, `dict[str, int]` | 안에 든 것의 타입까지 | `tags: list[str]` |
+| `int \| None` | 정수 또는 없음 (Python 3.10부터) | `budget: int \| None` |
+| `tuple[str, int]` | 정해진 개수와 순서의 묶음 | `set_budget() -> tuple[str, int]` |
+| `Iterator[X]` | 하나씩 내보내는 것 (제너레이터) | `read_rows() -> Iterator[dict]` |
+| `Callable[[str], T]` | 문자열을 받아 T를 돌려주는 함수 | `ask(label, check)` |
+| 클래스 이름 | 그 클래스의 객체 | `-> MonthSummary` |
+
+**타입 힌트는 실행을 막지 않습니다.** 파이썬은 힌트와 다른 값이 들어와도 그대로 실행하고, 힌트는 함수의 `__annotations__`에 기록만 합니다.
+계약을 지키는지는 편집기와 mypy 같은 검사 도구가 **실행 전에** 확인합니다. 그래서 "입출력 계약"이라고 부릅니다.
+
+```python
+def f(month: str, top: int = 3) -> dict:
+    return {}
+
+f(12, "x")            # str 자리에 12, int 자리에 "x" → 그래도 실행됨
+f.__annotations__     # {'month': <class 'str'>, 'top': <class 'int'>, 'return': <class 'dict'>}
+```
+
+**이 앱에서 얻는 이점:** 함수 정의만 보고 무엇을 받고 무엇을 돌려주는지 알 수 있고, 편집기가 잘못된 사용을 미리 알려줍니다.
 
 | 함수 | 타입 힌트로 알 수 있는 것 |
 | --- | --- |
@@ -736,3 +823,150 @@ Success: no issues found in 8 source files
   파일 잠금 기능이 없기 때문이며, 1인용 콘솔 앱이라는 전제에서만 안전합니다.
 - **수정 비용이 데이터 크기에 비례:** 한 건만 고쳐도 전체 파일을 다시 쓰므로, 파일 크기만큼의 디스크 여유 공간이 필요합니다.
 - **id 순서 가정:** "마지막 줄 = 최대 id" 개선안은 파일을 손으로 편집해 줄 순서를 바꾸지 않는다는 전제가 필요합니다.
+
+## 9. 보너스 과제
+
+| 보너스 과제 | 상태 | 구현 위치 |
+| --- | --- | --- |
+| 백업 기능 | **구현** | `backup` 명령 · `service.py` `backup()` |
+| 반복 내역 기능 | **구현** | `recurring` 명령 · `service.py` `apply_rules()` |
+| 출력 포맷 테이블 정렬 | **구현** | `formatter.py` |
+| 저장 원자성 강화 | **구현** | `storage.py` `write_rows()` |
+
+### 백업 기능 (구현)
+
+`backup`을 실행하면 실행한 시각으로 폴더를 만들고, 데이터 파일 4개를 복사합니다.
+
+```python
+def backup(self) -> Path:
+    folder = self.data_dir / "backups" / datetime.now().strftime("%Y%m%d_%H%M%S")
+    folder.mkdir(parents=True, exist_ok=True)
+    for store in (self.transactions, self.categories, self.budgets, self.recurring):
+        shutil.copy2(store.path, folder)
+    return folder
+```
+- **파일 처리:** `strftime`으로 `20261218_114215` 같은 이름을 만들고, `Path`로 폴더를 만들고, `shutil.copy2`로 내용과 수정 시각까지 복사합니다.
+- **운영 안전장치:** 복원은 백업 폴더의 4개 파일을 `data/`로 다시 복사하면 됩니다 (5장 "백업에서 복원하는 방법").
+  원자적 저장이 **한 번의 저장 실패**를 막는다면, 백업은 **사람의 실수**(잘못 삭제, 잘못 import)를 되돌리는 장치입니다.
+- 과제 문구는 "타임스탬프가 포함된 백업 **파일**"이지만, 이 앱은 타임스탬프 **폴더** 안에 원래 이름 그대로 저장합니다. 복원할 때 이름을 바꾸지 않고 그대로 복사할 수 있게 하기 위해서입니다.
+
+### 반복 내역 기능 (구현)
+
+월급, 월세처럼 매달 반복되는 내역을 **규칙**으로 등록해 두고, `recurring apply -month YYYY-MM`으로 그 달의 거래를 한 번에 만듭니다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `recurring add` | 규칙 등록 (대화형: 매월 며칠, 타입, 카테고리, 금액, 메모, 태그) |
+| `recurring list` | 규칙 목록 (날짜순) |
+| `recurring remove -id N` | 규칙 삭제 (이미 만든 거래는 그대로 남음) |
+| `recurring apply -month YYYY-MM` | 그 달의 거래 생성 |
+
+**규칙 기반 데이터 생성 (service.py)**
+```python
+def apply_rules(self, month: str) -> ApplyResult:
+    month = check_month(month)
+    rules = self.list_rules()
+    if not rules:
+        raise AppError("등록된 반복 내역이 없습니다.", "먼저 recurring add 로 규칙을 등록하세요.")
+
+    year, mon = int(month[:4]), int(month[5:7])
+    last_day = calendar.monthrange(year, mon)[1]          # 그 달의 마지막 날 (28~31)
+    done = {tx.rule_id for tx in self.filter(*month_range(month)) if tx.rule_id is not None}
+    known = set(self.categories.names())
+    ids = itertools.count(self.transactions.next_id())
+
+    created, skipped, adjusted = [], [], []
+    for rule in rules:
+        if rule.id in done:                               # ② 이미 만든 달
+            skipped.append(f"규칙 {rule.id} (...): {month}에 이미 생성됨")
+            continue
+        if rule.category not in known:                    # ③ 카테고리 삭제됨
+            skipped.append(f"규칙 {rule.id} (...): 카테고리 '{rule.category}' 가 삭제되어 만들 수 없음")
+            continue
+        day = min(rule.day, last_day)                     # ① 31일 → 그 달 마지막 날
+        if day != rule.day:
+            adjusted.append(f"규칙 {rule.id} (...): {rule.day}일 → {month}-{day:02d} (그 달의 마지막 날)")
+        tx = self.make_transaction(next(ids), f"{month}-{day:02d}", rule.type, rule.category,
+                                   rule.amount, rule.memo, ",".join(rule.tags), known)
+        tx.rule_id = rule.id                              # 어느 규칙에서 나왔는지 기록
+        created.append(tx)
+
+    if created:
+        self.transactions.append_many(created)            # 원자적으로 한 번에 저장
+    return ApplyResult(month, created, skipped, adjusted)
+```
+- 규칙(`RecurringRule`)과 결과(`ApplyResult`)는 다른 모델처럼 dataclass로 정의했습니다.
+- 거래는 기존 `make_transaction()`을 거쳐 같은 검증을 받고, 기존 `append_many()`로 저장해서 **저장 원자성도 그대로** 적용됩니다.
+
+**예외 처리 (직접 실행해 확인한 결과)**
+
+| 상황 | 처리 | 실행 결과 |
+| --- | --- | --- |
+| ① 31일 규칙을 2월에 적용 | `calendar.monthrange`로 그 달의 마지막 날로 맞춤 | `[날짜 조정] 규칙 2 (월세): 31일 → 2027-02-28 (그 달의 마지막 날)` |
+| ② 같은 달에 다시 적용 | 거래의 `rule_id`로 이미 만든 규칙을 찾아 건너뜀. 금액을 `update`로 고친 거래도 `rule_id`가 유지돼서 중복되지 않음 | `[건너뜀] 규칙 1 (월급): 2027-02에 이미 생성됨` |
+| ③ 규칙의 카테고리가 삭제됨 | 그 규칙만 건너뛰고 나머지는 생성 | `[건너뜀] 규칙 3 (교통카드): 카테고리 'transport' 가 삭제되어 만들 수 없음` |
+| 32일 등 없는 날짜로 등록 | `check_day()`가 1~31만 허용, 다시 입력 요구 | `-> 날짜(일)는 1~31 사이여야 합니다: 32 다시 입력하세요.` |
+| 규칙 없이 apply | 오류 + 힌트, 종료 코드 1 | `[오류] 등록된 반복 내역이 없습니다.` / `[힌트] 먼저 recurring add 로 규칙을 등록하세요.` |
+| 없는 규칙 삭제 | 오류 + 힌트, 종료 코드 1 | `[오류] id 99 인 반복 내역이 없습니다.` |
+
+```
+$ python -m budget_app recurring apply -month 2027-02      # 같은 달 두 번째 실행
+  [건너뜀] 규칙 3 (교통카드): 2027-02에 이미 생성됨
+  [건너뜀] 규칙 1 (월급): 2027-02에 이미 생성됨
+  [건너뜀] 규칙 2 (월세): 2027-02에 이미 생성됨
+[완료] 2027-02: 0건 생성, 3건 건너뜀
+```
+
+**한계:** 규칙을 수정하는 명령은 없습니다. 금액이 바뀌면 `remove` 후 다시 `add`하세요. 이미 만든 거래는 규칙을 지워도 남고, 거래를 지운 뒤 다시 `apply`하면 그 규칙의 거래가 다시 만들어집니다.
+
+### 출력 포맷 테이블 정렬 (구현)
+
+외부 라이브러리(`tabulate`, `rich`) 없이 `unicodedata`와 문자열 정렬만으로 표를 맞춥니다.
+
+```python
+def text_width(text: str) -> int:
+    """한글처럼 넓은 글자는 화면에서 2칸을 차지하므로 2로 센다."""
+    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
+
+def pad(text: str, width: int, right: bool = False) -> str:
+    space = " " * max(width - text_width(text), 0)
+    return space + text if right else text + space
+```
+```
+  ID  날짜        타입     카테고리            금액  메모 [태그]
+--------------------------------------------------------------------------
+   5  2026-12-07  expense  food            48,000원  친구 저녁 [저녁, 모임]
+   1  2026-12-01  income   salary       3,000,000원  12월 월급
+```
+- **콘솔 UX:** `len("날짜")`는 2지만 화면에서는 4칸이라, 그냥 `ljust()`하면 한글이 있는 줄이 밀립니다. 넓은 글자를 2칸으로 세서 맞춥니다. 금액은 오른쪽 정렬과 천 단위 쉼표(`f"{n:,}원"`)를 씁니다.
+- **포맷터 분리:** 서비스는 `Transaction` 목록과 `MonthSummary`만 돌려주고, 화면 모양은 `formatter.py`가 정합니다. 컬럼 폭은 `COLUMNS` 한 곳만 고치면 됩니다.
+
+### 저장 원자성 강화 (구현)
+
+update/delete를 포함해 파일을 다시 쓰는 모든 작업이 `write_rows()` 하나를 거칩니다.
+
+```python
+def write_rows(self, rows, keep_existing=False) -> None:
+    tmp = self.path.with_suffix(".tmp")                 # ① 임시 파일
+    try:
+        if keep_existing:
+            shutil.copyfile(self.path, tmp)
+        with open(tmp, "a" if keep_existing else "w", encoding="utf-8") as f:
+            for row in rows:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")    # ② 전부 쓰기
+        os.replace(tmp, self.path)                      # ③ rename 으로 교체
+    except BaseException:
+        tmp.unlink(missing_ok=True)                     # 실패: 임시 파일만 삭제
+        raise
+```
+
+| 중간에 멈춘 시점 | 원본 파일 |
+| --- | --- |
+| ① ~ ② 임시 파일을 쓰는 중 | 그대로 (임시 파일만 지워짐) |
+| ③ 교체 순간 | 교체가 한 번에 일어나서, 반만 바뀐 상태가 없음 |
+| ③ 이후 | 새 내용으로 완전히 바뀜 |
+
+- **rename:** `os.replace`는 이름을 바꿔 옮기는 rename입니다. `os.rename`은 Windows에서 대상 파일이 이미 있으면 오류가 나지만, `os.replace`는 모든 운영체제에서 기존 파일을 덮어씁니다.
+- **파일 기반 트랜잭션:** DB 트랜잭션처럼 전부 반영되거나 하나도 반영되지 않습니다.
+- **적용 범위:** 과제가 요구한 update, delete에 더해 category remove, budget set, import까지 적용했습니다.
+- **근거:** import 도중 3번째 행을 저장할 때 Ctrl+C를 발생시켰더니, 원본은 바이트 단위로 그대로였고 `.tmp` 파일도 남지 않았습니다.
